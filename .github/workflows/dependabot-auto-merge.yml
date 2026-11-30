@@ -51,17 +51,45 @@ jobs:
               echo "::notice::#$PR ($DEPS) is '${UPDATE_TYPE:-unclassified}' - leaving it for a human."
               exit 0 ;;
           esac
+          # Per-repo hold list: dependencies a repo reviews and lands another way (hive's
+          # paperclipai, whose calendar versions read as semver minors). Read from the
+          # default branch, never the PR's head, so the PR cannot edit its own hold.
+          # Missing file = no holds; any other error = leave it for a human.
+          default=$(gh api "repos/$GH_REPO" --jq .default_branch)
+          if hold=$(gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$GH_REPO/contents/.github/dependabot-hold?ref=$default" 2>/tmp/hold.err); then :
+          elif grep -q 'HTTP 404' /tmp/hold.err; then hold=""
+          else
+            echo "::warning::#$PR: could not read .github/dependabot-hold - leaving it for a human."
+            exit 0
+          fi
+          IFS=',' read -ra deps <<< "$DEPS"
+          for dep in "${deps[@]}"; do
+            dep="${dep// /}"
+            if printf '%s\n' "$hold" | sed 's/#.*//; s/[[:space:]]//g' | grep -qxF -- "$dep"; then
+              echo "::notice::#$PR ($DEPS): $dep is on .github/dependabot-hold - leaving it for its own review."
+              exit 0
+            fi
+          done
           echo "#$PR ($DEPS) is $UPDATE_TYPE - queueing auto-merge."
-          # A PR with nothing left to wait for (no required checks pending) can't
-          # take auto-merge - GitHub rejects it as "clean status" - so merge it
-          # outright - intended for repos with no PR CI, whose gate is resolved
-          # threads only. Where checks are required the PR is BLOCKED, not clean,
-          # until they report. Any other failure is real and fails the job.
+          # A PR with nothing left to wait for (no required check pending, or the
+          # only required one skipped by a path filter) can't take auto-merge: GitHub
+          # rejects it as "clean status", or "unstable status" when a check it does not
+          # require is red or still running (this job is one). Merge it outright then,
+          # unless a check has failed: the ruleset is the CI gate, but a red check is
+          # still a reason for a human to look. Where checks are required and pending
+          # the PR is BLOCKED, so --auto queues. Any other failure fails the job.
           # Use a merge method the repo allows: squash, then merge commit, then rebase.
           method=$(gh api "repos/$GH_REPO" --jq 'if .allow_merge_commit == null then error("merge settings not visible to this token") elif .allow_squash_merge then "squash" elif .allow_merge_commit then "merge" else "rebase" end')
           if out=$(gh pr merge "$PR" --auto "--$method" 2>&1); then echo "$out"; exit 0; fi
           echo "$out"
           case "$out" in
-            *"clean status"*) gh pr merge "$PR" "--$method" ;;
+            *"clean status"*|*"unstable status"*)
+              red=$(gh pr view "$PR" --json statusCheckRollup --jq '[.statusCheckRollup[] | select((.conclusion // .state) | IN("FAILURE","ERROR","CANCELLED","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE")) | (.name // .context)] | join(", ")')
+              if [ -n "$red" ]; then
+                echo "::notice::#$PR has failed checks ($red) - leaving it for a human."
+                exit 0
+              fi
+              gh pr merge "$PR" "--$method" ;;
             *) exit 1 ;;
           esac
