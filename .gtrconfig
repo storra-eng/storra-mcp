@@ -9,3 +9,7 @@
 [copy]
 	# Per-machine Claude Code settings (MCP server enablement).
 	include = .claude/settings.local.json
+
+# The hook entry must not change (gtr re-prompts for trust when it does); evolve the script instead.
+[hooks]
+	postCreate = bash scripts/gtr-postcreate.sh

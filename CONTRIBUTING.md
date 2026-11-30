@@ -8,7 +8,7 @@ Developer docs for this repository. The README covers what it is and how to use 
 |---|---|
 | Install dependencies | `npm ci` (Node 20 or later) |
 | Run locally | `npm run dev` (Wrangler, at `http://localhost:8787/creators` and `/brands`) |
-| Git hooks (once per clone; worktrees share it) | `brew install pre-commit` (or `pipx install pre-commit`), then `pre-commit install` |
+| Git hooks (once per clone; worktrees share it) | `brew install pre-commit` (or `pipx install pre-commit`), then `pre-commit install`. `git gtr new` does it, with `npm ci`, once `git gtr trust` has been run |
 
 ## Tests and checks
 
@@ -24,13 +24,14 @@ Run the full suite before landing a meaningful change. CI (`.github/workflows/ci
 
 ## Git hooks
 
-Commits are checked by [pre-commit](https://pre-commit.com).
+Commits and pushes are checked by [pre-commit](https://pre-commit.com).
 
 | Hook | Blocks |
 |---|---|
 | file-size | a new file, or a change that grows one, past 5,000 tokens |
 | gitleaks | a secret in the staged diff (false positive: add its fingerprint to `.gitleaksignore`) |
 | actionlint | an invalid workflow under `.github/workflows/` (unknown runner labels go in `.github/actionlint.yaml`) |
+| tests (pre-push) | a push while `npm run check` or `npm test` fails (`scripts/pre-push.sh`) |
 
 The file-size limit counts bytes / 4, so files stay readable by an agent in one pass; the error explains how to split
 the file. Lockfiles, generated output and data are exempt; add repo-specific exemptions, with a reason, to

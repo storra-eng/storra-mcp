@@ -1,7 +1,19 @@
-# Install once per clone (worktrees share it): `pre-commit install`
+# Install once per clone (worktrees share it): `pre-commit install` (installs both hook types below).
 # Stdlib-only hooks live in scripts/; add language-specific hooks below as the repo grows.
 # gitleaks and actionlint are built by pre-commit itself (language: golang), so neither needs installing first.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 repos:
+  # The only gate before a direct push to main: types and the test suite.
+  - repo: local
+    hooks:
+      - id: tests
+        name: types and tests (scripts/pre-push.sh)
+        entry: scripts/pre-push.sh
+        language: script
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
   # Blocks new or growing files over 5,000 tokens. Shared hook (STO-1145); exemptions go in .token-budget-exempt.
   - repo: https://github.com/storra-eng/pre-commit-hooks
     rev: v1.1.0
