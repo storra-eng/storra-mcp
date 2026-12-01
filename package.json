@@ -24,7 +24,7 @@
     "@modelcontextprotocol/client": "2.4.0",
     "typescript": "7.0.2",
     "vite": "8.3.8",
-    "vitest": "5.1.0",
-    "wrangler": "4.164.0"
+    "vitest": "5.1.1",
+    "wrangler": "4.167.0"
   }
 }
