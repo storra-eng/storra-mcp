@@ -8,7 +8,8 @@
 # ruleset on the default branch, so pair this with one (rollout.sh --dependabot).
 # A repo can hold named dependencies back: list them, one per line, in .github/dependabot-hold on its
 # default branch.
-# No secrets: GITHUB_TOKEN with the explicit grant below is the documented path.
+# Merges with the org App token when ADDRESSER_APP_ID / ADDRESSER_APP_PRIVATE_KEY are set as Dependabot secrets, so
+# push workflows fire on main (STO-1306); otherwise GITHUB_TOKEN, with a warning.
 
 name: Dependabot auto-merge
 
@@ -37,9 +38,33 @@ jobs:
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      - name: Is the merge App configured?
+        id: app
+        env:
+          APP_ID: ${{ secrets.ADDRESSER_APP_ID }}
+          APP_KEY: ${{ secrets.ADDRESSER_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then echo "set=1" >> "$GITHUB_OUTPUT"; fi
+
+      # Whoever ENABLES auto-merge is who GitHub merges as, so --auto must be queued with this token too.
+      - name: Mint the merge token (App, so push workflows fire on main)
+        id: app-token
+        if: steps.app.outputs.set == '1'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.ADDRESSER_APP_ID }}
+          private-key: ${{ secrets.ADDRESSER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Queue auto-merge (patch/minor; major only where CI gates it)
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app-token.outputs.token }}
+          MINT_OUTCOME: ${{ steps.app-token.outcome }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -76,26 +101,33 @@ jobs:
               exit 0
             fi
           done
-          # A major merges unattended only where CI actually gates it: the default
+          # Anything merges unattended only where CI actually gates it: the default
           # branch's rules require status checks, so --auto waits for them. A repo
-          # without (no PR CI) would merge a major the moment this runs, and this job
-          # runs before the PR's CI has registered, so it cannot judge "all green"
-          # itself: the major is left for a human. Once queued, a major (like a
-          # patch/minor) is gated by the required checks alone: a non-required red
-          # check, or a required one skipped by its own path filter, does not stop it.
-          if [ -n "$major" ]; then
-            # Rulesets only: classic branch protection is not counted (no consumer uses it).
-            if ! rules=$(gh api --paginate "repos/$GH_REPO/rules/branches/$default" \
-                --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context'); then
-              echo "::warning::#$PR: could not read $default's rules - leaving major $DEPS for a human."
-              exit 0
-            fi
-            required=$(printf '%s' "$rules" | grep -c . || true)
-            if [ "$required" -eq 0 ]; then
-              echo "::notice::#$PR ($DEPS) is a major and $default requires no status checks - leaving it for a human."
-              exit 0
-            fi
+          # without (no PR CI) would merge the moment this runs, and this job runs
+          # before the PR's CI has registered, so it cannot judge "all green" itself:
+          # the PR is left for a human. Once queued, the required checks alone gate
+          # it: a non-required red check does not stop it, and GitHub counts a
+          # required check that LATER skips (its path filter) as passed - only a skip
+          # already finished when this runs is caught at "clean status" below. So a
+          # required check must never path-filter out dependency manifests.
+          # Rulesets only: classic branch protection is not counted (no consumer uses it).
+          if ! rules=$(gh api --paginate "repos/$GH_REPO/rules/branches/$default" \
+              --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context'); then
+            echo "::warning::#$PR: could not read $default's rules - leaving $DEPS for a human."
+            exit 0
           fi
+          required=$(printf '%s' "$rules" | grep -c . || true)
+          if [ "$required" -eq 0 ]; then
+            echo "::notice::#$PR ($DEPS): $default requires no status checks, so no CI gates this merge - leaving it for a human."
+            exit 0
+          fi
+          # Only the merge calls use the App token: it has no `checks` permission, so status reads stay on GITHUB_TOKEN.
+          case "$MINT_OUTCOME" in
+            success) ;;
+            failure) echo "::warning::The merge App token could not be minted (see the mint step; is the App installed on this repo?) - merging with GITHUB_TOKEN, so main's push workflows will not run." ;;
+            *) echo "::warning::Merging with GITHUB_TOKEN: set ADDRESSER_APP_ID / ADDRESSER_APP_PRIVATE_KEY as Dependabot secrets (rollout.sh --app-secrets) so main's push workflows run on the merge." ;;
+          esac
+          merge_token=${MERGE_TOKEN:-$GH_TOKEN}
           echo "#$PR ($DEPS) is $UPDATE_TYPE - queueing auto-merge."
           # A PR with nothing left to wait for (no required check pending, or the
           # only required one skipped by a path filter) can't take auto-merge: GitHub
@@ -110,7 +142,7 @@ jobs:
           # Any other failure fails the job.
           # Use a merge method the repo allows: squash, then merge commit, then rebase.
           method=$(gh api "repos/$GH_REPO" --jq 'if .allow_merge_commit == null then error("merge settings not visible to this token") elif .allow_squash_merge then "squash" elif .allow_merge_commit then "merge" else "rebase" end')
-          if out=$(gh pr merge "$PR" --auto "--$method" --match-head-commit "$HEAD_SHA" 2>&1); then echo "$out"; exit 0; fi
+          if out=$(GH_TOKEN="$merge_token" gh pr merge "$PR" --auto "--$method" --match-head-commit "$HEAD_SHA" 2>&1); then echo "$out"; exit 0; fi
           echo "$out"
           case "$out" in
             *"Head branch was modified"*)
@@ -125,7 +157,14 @@ jobs:
                 echo "::notice::#$PR ($DEPS) is a major with no required check left to wait for - leaving it for a human."
                 exit 0
               fi
-              if ! out=$(gh pr merge "$PR" "--$method" --match-head-commit "$HEAD_SHA" 2>&1); then
+              # Nothing required is pending, so --auto had nothing to wait for. Merge only if a required check
+              # actually succeeded on this head; required checks all skipped (path filters) means no CI ran.
+              passed=$(gh pr view "$PR" --json statusCheckRollup --jq '[.statusCheckRollup[] | select((.conclusion // .state) == "SUCCESS") | (.name // .context)] | .[]')
+              if ! grep -qxF -f <(printf '%s\n' "$rules") <<<"$passed"; then
+                echo "::notice::#$PR ($DEPS): no required check succeeded on it (skipped or neutral only) - leaving it for a human."
+                exit 0
+              fi
+              if ! out=$(GH_TOKEN="$merge_token" gh pr merge "$PR" "--$method" --match-head-commit "$HEAD_SHA" 2>&1); then
                 echo "$out"
                 case "$out" in
                   *"Head branch was modified"*) echo "::notice::#$PR moved past $HEAD_SHA - the newer head's run decides." ;;
