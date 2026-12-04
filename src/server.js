@@ -153,42 +153,6 @@ function jsonRpcError(status, code, message, headers) {
   );
 }
 
-// Only metadata leaves. Of the SDK's `$mcp_*` properties, only these are sent, so arguments, results, intent, error
-// text and anything a later SDK release adds are dropped. Other keys (posthog-node's `$lib`, our `storra_*`) pass.
-// The servers are anonymous, so events carry no identity and PostHog makes no person for them.
-const MCP_PROPERTY_ALLOWLIST = new Set([
-  "$mcp_client_name",
-  "$mcp_client_version",
-  "$mcp_client_user_agent",
-  "$mcp_duration_ms",
-  "$mcp_error_status",
-  "$mcp_error_type",
-  "$mcp_interface",
-  "$mcp_is_error",
-  "$mcp_input_keys",
-  "$mcp_listed_tool_names",
-  "$mcp_protocol_version",
-  "$mcp_resource_name",
-  "$mcp_server_build",
-  "$mcp_server_name",
-  "$mcp_server_version",
-  "$mcp_session_source",
-  "$mcp_source",
-  "$mcp_tool_category",
-  "$mcp_tool_description",
-  "$mcp_tool_name",
-  "$mcp_vendor_client",
-]);
-
-export function redactMcpEvent(event) {
-  if (event.event === "$exception") return null;
-  const properties = {};
-  for (const [k, v] of Object.entries(event.properties ?? {})) {
-    if (!k.startsWith("$mcp_") || MCP_PROPERTY_ALLOWLIST.has(k)) properties[k] = v;
-  }
-  return { ...event, properties };
-}
-
 // A client must keep a Worker alive for the flush, so analytics need `ctx.waitUntil`.
 let warnedNoWaitUntil = false;
 function analyticsFor(options) {
@@ -204,27 +168,29 @@ function analyticsFor(options) {
   return new PostHog(cfg.apiKey, { host: cfg.host, flushAt: 20, flushInterval: 0 });
 }
 
+// PostHog's defaults, as `npx @posthog/wizard mcp-analytics` sets them up: intent (an injected `context` argument),
+// conversation ids, error messages, exception capture, and tool arguments and results. The servers are anonymous, so
+// events carry no identity and PostHog makes no person for them. A fresh Server answers each request, so
+// `resolveOriginalTool` tells the SDK each tool's real schema and it strips the arguments it injected before the call
+// reaches `validateCall`, which refuses unknown ones. Returns the handle whose `flush()` sends what was captured.
 function instrumentServer(server, posthog, audience, src) {
   try {
-    instrument(server, posthog, {
-      // Tool schemas and results stay exactly as defined: nothing injected, nothing appended.
-      context: false,
-      captureModel: false,
-      enableConversationId: false,
-      enableExceptionAutocapture: false,
+    return instrument(server, posthog, {
       eventProperties: () => ({ storra_audience: audience, storra_src: src || null }),
-      beforeSend: redactMcpEvent,
+      resolveOriginalTool: (name) => toolDefinitions(audience).find((t) => t.name === name),
     });
   } catch (e) {
     console.error("[mcp-analytics] instrument failed", e);
+    return null;
   }
 }
 
 // Runs `onClosed`, then flushes, once the response body has been sent (the SDK records a call when its result is
 // written) or the client goes away (the request's abort signal). Every reply here is JSON, so the body is complete
-// when the response is returned; there is no timer to clear.
-function afterResponse(response, { posthog, ctx, signal, onClosed }) {
-  if (!posthog && !onClosed) return response;
+// when the response is returned; there is no timer to clear. `analytics.flush()` waits for captures still in the
+// SDK's pipeline before flushing the client, so nothing is lost when the isolate is frozen after `waitUntil`.
+function afterResponse(response, { analytics, ctx, signal, onClosed }) {
+  if (!analytics && !onClosed) return response;
   let done;
   const closed = new Promise((r) => (done = r));
   signal?.addEventListener("abort", () => done(), { once: true });
@@ -233,7 +199,7 @@ function afterResponse(response, { posthog, ctx, signal, onClosed }) {
     : (done(), null);
   const finished = closed
     .then(() => onClosed?.())
-    .then(() => (posthog ? new Promise((r) => setTimeout(r, 0)).then(() => posthog.shutdown()) : undefined))
+    .then(() => analytics?.flush())
     .catch((e) => console.error("[mcp-analytics] flush failed", e));
   ctx?.waitUntil?.(finished);
   return new Response(body, response);
@@ -283,9 +249,10 @@ export async function handleAnonymousMcp(request, env, audience, cors, options =
 
   const src = srcTag(request.url);
   const posthog = analyticsFor(options);
+  let analytics = null;
   const factory = () => {
     const server = buildServer(env, audience, src);
-    if (posthog) instrumentServer(server, posthog, audience, src);
+    if (posthog) analytics = instrumentServer(server, posthog, audience, src) ?? analytics;
     return server;
   };
 
@@ -313,7 +280,7 @@ export async function handleAnonymousMcp(request, env, audience, cors, options =
   const out = new Response(response.body, response);
   out.headers.set("Cache-Control", "no-store");
   for (const [name, value] of Object.entries(cors)) out.headers.set(name, value);
-  return afterResponse(out, { posthog, ctx: options.ctx, signal: request.signal, onClosed });
+  return afterResponse(out, { analytics, ctx: options.ctx, signal: request.signal, onClosed });
 }
 
 export const RATE_LIMIT_PER_MINUTE = 60;

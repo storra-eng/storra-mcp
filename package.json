@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@posthog/mcp": "1.7.0",
+    "@posthog/mcp": "1.13.0",
     "posthog-node": "6.0.6"
   },
   "devDependencies": {

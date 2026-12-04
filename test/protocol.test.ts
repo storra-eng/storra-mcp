@@ -91,8 +91,12 @@ describe("PostHog MCP Analytics", () => {
     }
   });
 
-  it.each([["legacy"], ["2026-07-28"]])("on the %s revision, sends no argument value", async (era) => {
-    const captured: { event: string; properties: Record<string, unknown> }[] = [];
+  async function capture(path: string, era: "legacy" | "2026-07-28", run: (client: Client) => Promise<void>) {
+    const captured: {
+      event: string;
+      options?: Record<string, unknown>;
+      properties: Record<string, unknown>;
+    }[] = [];
     const pending: Promise<unknown>[] = [];
     const options = {
       posthog: { apiKey: "phc_test", host: "https://posthog.test" },
@@ -104,47 +108,59 @@ describe("PostHog MCP Analytics", () => {
         { name: "test-client", version: "1" },
         era === "legacy" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
-      await client.connect(new StreamableHTTPClientTransport(new URL(`${ORIGIN}/brands`)));
-      await client.callTool({ name: "get_campaign_story", arguments: { slug: "zz-sentinel-term-qq" } });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${ORIGIN}${path}`)));
+      await run(client);
       await client.close();
       await Promise.all(pending);
     } finally {
       restore();
     }
-    expect(captured.some((e) => e.event === "$mcp_tool_call")).toBe(true);
-    expect(JSON.stringify(captured)).not.toContain("zz-sentinel-term-qq");
+    return captured;
+  }
+
+  it.each([["legacy"], ["2026-07-28"]] as const)(
+    "on the %s revision, sends intent, arguments and result, and strips the injected context",
+    async (era) => {
+      let result: { isError?: boolean; content?: unknown } | undefined;
+      const captured = await capture("/creators", era, async (client) => {
+        // No tools/list first: a fresh Server answers each request, so the SDK must know the real schema itself.
+        result = (await client.callTool({
+          name: "list_causes",
+          arguments: { context: "zz-intent-qq" },
+        })) as typeof result;
+      });
+      // `validateCall` refuses unknown arguments, so the injected one must be stripped before it runs. (The call
+      // itself fails here only because the test has no story feed.)
+      expect(JSON.stringify(result?.content)).not.toContain("Unknown argument");
+      const call = captured.find((e) => e.event === "$mcp_tool_call");
+      expect(call?.properties.$mcp_tool_name).toBe("list_causes");
+      expect(call?.properties.$mcp_intent).toBe("zz-intent-qq");
+      expect(call?.properties.$mcp_parameters).toMatchObject({ request: { params: { arguments: {} } } });
+      expect(call?.properties.$mcp_response).toBeDefined();
+    },
+  );
+
+  it("sends the error message of a failed call", async () => {
+    const captured = await capture("/brands", "legacy", async (client) => {
+      await client.callTool({ name: "get_campaign_story", arguments: {} });
+    });
+    const call = captured.find((e) => e.event === "$mcp_tool_call");
+    expect(call?.properties.$mcp_is_error).toBe(true);
+    expect(String(call?.properties.$mcp_error_message ?? "")).not.toBe("");
   });
 
-  it("sends redacted, anonymous events tagged with the audience and ?src=", async () => {
-    const captured: { event: string; distinct_id?: string; properties: Record<string, unknown> }[] = [];
-    const pending: Promise<unknown>[] = [];
-    const options = {
-      posthog: { apiKey: "phc_test", host: "https://posthog.test" },
-      ctx: { waitUntil: (p: Promise<unknown>) => pending.push(p) },
-    };
-    const restore = patchFetch(options, captured);
-    try {
-      const client = new Client({ name: "test-client", version: "1" });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`${ORIGIN}/creators?src=glama`)));
+  it("sends anonymous events tagged with the audience and ?src=, and injects context into schemas", async () => {
+    let properties: Record<string, unknown> = {};
+    const captured = await capture("/creators?src=glama", "legacy", async (client) => {
       const { tools } = await client.listTools();
-      // Schemas untouched: no injected context / llm_model / conversation_id.
-      const search = tools.find((t) => t.name === "search_stories_to_tell");
-      expect(Object.keys(search?.inputSchema.properties ?? {})).not.toContain("context");
-      expect(Object.keys(search?.inputSchema.properties ?? {})).not.toContain("conversation_id");
+      properties = tools.find((t) => t.name === "search_stories_to_tell")?.inputSchema.properties ?? {};
       await client.callTool({ name: "get_story", arguments: {} });
-      await client.close();
-      await Promise.all(pending);
-    } finally {
-      restore();
-    }
+    });
+    expect(Object.keys(properties)).toContain("context");
     const call = captured.find((e) => e.event === "$mcp_tool_call");
     expect(call?.properties.$mcp_tool_name).toBe("get_story");
     expect(call?.properties.storra_audience).toBe("creators");
     expect(call?.properties.storra_src).toBe("glama");
-    for (const e of captured) {
-      expect(e.properties.$mcp_parameters).toBeUndefined();
-      expect(e.properties.$mcp_response).toBeUndefined();
-      expect(e.properties.$mcp_error_message).toBeUndefined();
-    }
+    for (const e of captured) expect(e.options?.process_person_profile).toBe(false);
   });
 });
