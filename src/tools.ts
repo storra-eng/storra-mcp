@@ -63,6 +63,16 @@ const slugProperty = {
   description: "The story's slug, from a search result.",
 };
 
+/** How every search behaves, after the audience's opening sentence. */
+const searchBehaviour = (getTool: string) =>
+  `Start here to find stories, then call ${getTool} with a result's slug for the full detail. ` +
+  "Every argument is optional and the filters combine (all must match). Query words are matched against titles, " +
+  "summaries, charities, causes and places; results are ranked by match strength, then by Storra's own ranking. " +
+  "Omit query to browse the top stories. Returns up to `limit` summaries (slug, title, cause, place, charity, " +
+  "country and a story page link to share with the user) plus total_matches. Reads public data only; no sign-in.";
+
+const filterNote = "Matched case-insensitively as part of the value.";
+
 /** The tools an audience's server exposes, in the order the card lists them. */
 export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
   const c = MCP_AUDIENCE_CONFIG[audience];
@@ -72,7 +82,8 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
           name: c.searchTool,
           title: "Search stories to tell",
           description:
-            "Search real charity stories a creator could make a video or post about. Matches the query against titles, summaries, charities, causes and places, and returns the best matches with a link to each story page.",
+            "Search real charity stories a creator could make a video or post about. " +
+            searchBehaviour(c.getTool),
           inputSchema: {
             type: "object",
             properties: {
@@ -80,23 +91,23 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
                 type: "string",
                 maxLength: 200,
                 description:
-                  'Words to look for, e.g. "children Manchester" or "animal rescue".',
+                  'Words to look for, e.g. "children Manchester" or "animal rescue". A story matches if it contains any of the words; stories with more and better-placed hits rank higher.',
               },
               cause: {
                 type: "string",
                 maxLength: 100,
                 description:
-                  'Only stories for this cause, e.g. "Health". Use list_causes for the values.',
+                  `Only stories for this cause, e.g. "Health". ${filterNote} Call list_causes for the values in use.`,
               },
               location: {
                 type: "string",
                 maxLength: 100,
-                description: 'Only stories in this place, e.g. "Manchester".',
+                description: `Only stories in this place, e.g. "Manchester": the story's location or the charity's. ${filterNote}`,
               },
               category: {
                 type: "string",
                 maxLength: 100,
-                description: "Only stories in this category.",
+                description: `Only stories in this category, primary or secondary. ${filterNote}`,
               },
               country: countryProperty,
               limit: limitProperty,
@@ -109,7 +120,8 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
           name: c.searchTool,
           title: "Find campaign stories",
           description:
-            "Search real charity stories a brand could fund as a cause-marketing campaign. Matches the query against titles, summaries, charities, causes and places, and returns the best matches with a link to each story page.",
+            "Search real charity stories a brand could fund as a cause-marketing campaign. " +
+            searchBehaviour(c.getTool),
           inputSchema: {
             type: "object",
             properties: {
@@ -117,18 +129,18 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
                 type: "string",
                 maxLength: 200,
                 description:
-                  'Words to look for, e.g. "children Christmas" or "mental health".',
+                  'Words to look for, e.g. "children Christmas" or "mental health". A story matches if it contains any of the words; stories with more and better-placed hits rank higher.',
               },
               cause: {
                 type: "string",
                 maxLength: 100,
                 description:
-                  'Only stories for this cause, e.g. "Health". Use list_causes for the values.',
+                  `Only stories for this cause, e.g. "Health". ${filterNote} Call list_causes for the values in use.`,
               },
               location: {
                 type: "string",
                 maxLength: 100,
-                description: 'Only stories in this place, e.g. "Manchester".',
+                description: `Only stories in this place, e.g. "Manchester": the story's location or the charity's. ${filterNote}`,
               },
               country: countryProperty,
               limit: limitProperty,
@@ -143,8 +155,8 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
     title: audience === "creators" ? "Get a story" : "Get a campaign story",
     description:
       audience === "creators"
-        ? "Get one story in full: the story, where you could take it, the support on offer, and the charity's details."
-        : "Get one story in full: the story, what a brand could do with it, and the charity's details.",
+        ? `Get one story in full: the story, where you could take it, the support on offer, and the charity's details. Use it after ${c.searchTool}, with the slug of a result the user is interested in; to find stories, search instead. A slug that is no longer listed returns an error: search again. Share the returned url with the user.`
+        : `Get one story in full: the story, what a brand could do with it, and the charity's details. Use it after ${c.searchTool}, with the slug of a result the user is interested in; to find stories, search instead. A slug that is no longer listed returns an error: search again. Share the returned url with the user.`,
     inputSchema: {
       type: "object",
       properties: { slug: slugProperty },
@@ -160,7 +172,7 @@ export function toolDefinitions(audience: McpAudience): ToolDefinition[] {
     name: "list_causes",
     title: "List causes",
     description:
-      "List the causes stories are filed under, with how many stories each has, optionally for one country. Use a cause as the filter in a search.",
+      `List the causes stories are filed under, with how many stories each has, most first. Call it to show what areas are covered, or before ${c.searchTool} to pick a value for its cause filter; it returns no stories itself. Pass country to count only that country's stories.`,
     inputSchema: {
       type: "object",
       properties: { country: countryProperty },

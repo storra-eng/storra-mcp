@@ -104,6 +104,20 @@ describe("tool definitions", () => {
     expect(props("creators")).toContain("category");
     expect(props("brands")).not.toContain("category");
   });
+
+  it("points each tool at its own audience's sibling tools, never the other audience's", () => {
+    for (const audience of MCP_AUDIENCES) {
+      const c = MCP_AUDIENCE_CONFIG[audience];
+      const other = MCP_AUDIENCE_CONFIG[audience === "creators" ? "brands" : "creators"];
+      const [search, get, causes] = toolDefinitions(audience);
+      expect(search.description).toContain(c.getTool);
+      expect(get.description).toContain(c.searchTool);
+      expect(causes.description).toContain(c.searchTool);
+      const all = JSON.stringify(toolDefinitions(audience));
+      expect(all).not.toContain(other.searchTool);
+      expect(all).not.toContain(other.getTool);
+    }
+  });
 });
 
 describe("URLs", () => {
