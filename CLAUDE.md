@@ -51,3 +51,14 @@ non-interactive GitHub authentication for automatic updates; use
 Work in a `git gtr` worktree and land it straight on the default branch: rebase onto `origin/<default>`, run the local
 checks and `/code-review`, then fast-forward push. **No pull request** (Ed, 16 Nov 2026). Dependabot and other bot PRs
 still arrive as PRs. Never commit in the main checkout, never force-push the default branch, never `--no-verify`.
+
+## CI minutes are free here
+
+This repo is public, so GitHub-hosted Actions minutes cost nothing (Ed, 10 Dec 2026). Org-wide spend cuts (such as
+December's zero-spend push) do not apply to it.
+
+- Keep the workflows enabled. Never disable one to save minutes.
+- Run CI freely: on every push, by hand (`gh workflow run ci.yml --ref main`), and again when something looks flaky.
+- Use GitHub-hosted runners only. Blacksmith and other paid runners are billed even on a public repo.
+- `storra`'s vendor sync refuses a commit without a green `test` run. If the CI workflow is disabled, that blocks
+  every deploy.
