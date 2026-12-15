@@ -26,7 +26,7 @@ Run the full suite before landing a meaningful change. CI (`.github/workflows/ci
 
 Commits and pushes are checked by [pre-commit](https://pre-commit.com).
 
-CI's `baseline` workflow runs the commit hooks, per-commit gitleaks and actionlint on every PR and daily; `ci.yml`
+CI's `baseline` workflow runs the commit hooks, per-commit gitleaks and actionlint on every PR and weekly; `ci.yml`
 runs the tests on every PR and daily.
 
 | Hook | Blocks |
