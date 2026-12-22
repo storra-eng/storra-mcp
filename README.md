@@ -112,7 +112,7 @@ Try asking:
 
 | | |
 |---|---|
-| Rate limit | 60 requests a minute per IP address. Over it, the server answers HTTP 429 with `Retry-After: 60`. |
+| Rate limit | 60 requests a minute per IP address, with a much higher limit for Claude's connectors, whose users all share a few addresses. Over it, the server answers HTTP 429 with `Retry-After: 60`. |
 | Data | Storra's public story export on `cdn.getstorra.com`. A change to it reaches tool answers within about 90 seconds. |
 | Privacy | No account, no cookies. Each tool call (its arguments, the stated reason for the call, and the result) is recorded anonymously in our product analytics to improve the servers. See [getstorra.com/privacy](https://getstorra.com/privacy). |
 

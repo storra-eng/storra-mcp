@@ -33,6 +33,7 @@ import {
 } from "./feed.ts";
 import { runTool, toolDefinitions, validateCall } from "./tools.ts";
 import { srcTag } from "./srcTag.ts";
+import { isAnthropicEgress } from "./sharedEgress.ts";
 
 // Per-isolate parsed copies (see FeedDeps.memo).
 const memo = new Map();
@@ -318,15 +319,19 @@ export function corsHeaders() {
 /**
  * Rate limits by client IP, then answers. `env.MCP_LIMITER` is an optional Workers Rate Limiting binding
  * (60 requests a minute in production); without it, nothing is limited. An in-memory counter would be per isolate
- * and limit nothing.
+ * and limit nothing. Claude's connectors, whose users all share a few addresses (see sharedEgress.ts), are counted
+ * against `env.MCP_SHARED_LIMITER` instead: a much higher ceiling, so one user cannot use up everyone's budget but a
+ * runaway client still stops. Without that binding they are not limited.
  */
 export async function serveAnonymous(request, env, audience, options = {}) {
-  if (env.MCP_LIMITER) {
-    const key = request.headers.get("cf-connecting-ip") || "unknown";
-    const { success } = await env.MCP_LIMITER.limit({ key });
+  const ip = request.headers.get("cf-connecting-ip");
+  const shared = isAnthropicEgress(ip);
+  const limiter = shared ? env.MCP_SHARED_LIMITER : env.MCP_LIMITER;
+  if (limiter) {
+    const { success } = await limiter.limit({ key: ip || "unknown" });
     if (!success) {
       record(env, audience, { kind: "rate_limited", outcome: "rate_limited", src: srcTag(request.url) });
-      return jsonRpcError(429, -32000, `Rate limit exceeded: ${RATE_LIMIT_PER_MINUTE} requests a minute.`, {
+      return jsonRpcError(429, -32000, shared ? "Rate limit exceeded." : `Rate limit exceeded: ${RATE_LIMIT_PER_MINUTE} requests a minute.`, {
         "Retry-After": "60",
         ...corsHeaders(),
       });

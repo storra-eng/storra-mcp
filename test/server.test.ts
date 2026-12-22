@@ -52,6 +52,35 @@ describe("worker", () => {
     expect(points[0].blobs).toEqual(["rate_limited", "", "", "rate_limited", "glama"]);
   });
 
+  it.each([
+    ["160.79.106.35", "shared"],
+    ["153.61.220.7", "shared"],
+    ["203.0.113.9", "per-ip"],
+  ])("counts %s against the %s limiter only", async (ip, expected) => {
+    const calls: string[] = [];
+    const limiter = (name: string) => ({
+      limit: async ({ key }: { key: string }) => {
+        calls.push(`${name} ${key}`);
+        return { success: false };
+      },
+    });
+    const req = post("/creators", "tools/list");
+    req.headers.set("cf-connecting-ip", ip);
+    const res = await worker.fetch(req, { MCP_LIMITER: limiter("per-ip"), MCP_SHARED_LIMITER: limiter("shared") });
+    expect(res.status).toBe(429);
+    expect(calls).toEqual([`${expected} ${ip}`]);
+  });
+
+  it("answers Claude's shared addresses past the per-IP limit", async () => {
+    const env = {
+      MCP_LIMITER: { limit: async () => ({ success: false }) },
+      MCP_SHARED_LIMITER: { limit: async () => ({ success: true }) },
+    };
+    const req = post("/creators", "tools/list");
+    req.headers.set("cf-connecting-ip", "160.79.106.35");
+    expect((await worker.fetch(req, env)).status).toBe(200);
+  });
+
   it("404s any other path", async () => {
     const res = await worker.fetch(post("/other", "tools/list"), {});
     expect(res.status).toBe(404);
