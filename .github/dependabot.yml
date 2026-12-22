@@ -16,7 +16,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -31,7 +31,7 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -46,7 +46,7 @@ updates:
   - package-ecosystem: npm
     directory: /examples/agent
     schedule:
-      interval: monthly
+      interval: weekly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
