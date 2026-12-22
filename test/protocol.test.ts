@@ -149,6 +149,22 @@ describe("PostHog MCP Analytics", () => {
     expect(String(call?.properties.$mcp_error_message ?? "")).not.toBe("");
   });
 
+  it("records a caller's mistake on the tool call but sends no $exception for it", async () => {
+    const captured = await capture("/creators", "legacy", async (client) => {
+      await client.callTool({ name: "get_story", arguments: {} });
+    });
+    const call = captured.find((e) => e.event === "$mcp_tool_call");
+    expect(call?.properties.$mcp_is_error).toBe(true);
+    expect(captured.some((e) => e.event === "$exception")).toBe(false);
+  });
+
+  it("still sends an $exception when the story feed cannot be read", async () => {
+    const captured = await capture("/creators", "legacy", async (client) => {
+      await client.callTool({ name: "list_causes", arguments: {} });
+    });
+    expect(captured.some((e) => e.event === "$exception")).toBe(true);
+  });
+
   it("sends anonymous events tagged with the audience and ?src=, and injects context into schemas", async () => {
     let properties: Record<string, unknown> = {};
     const captured = await capture("/creators?src=glama", "legacy", async (client) => {

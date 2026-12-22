@@ -79,7 +79,7 @@ function record(env, audience, fields) {
   }
 }
 
-function buildServer(env, audience, src) {
+function buildServer(env, audience, src, callerErrors) {
   const config = MCP_AUDIENCE_CONFIG[audience];
   // On Workers the SDK picks the @cfworker/json-schema validator itself (its `workerd` export): the default one
   // compiles with `new Function`, which Workers block.
@@ -99,6 +99,7 @@ function buildServer(env, audience, src) {
     const invalid = validateCall(audience, name, args);
     if (invalid) {
       record(env, audience, { kind: "tools/call", tool: name, outcome: "invalid", src, durationMs: Date.now() - started });
+      callerErrors?.add(invalid);
       return { isError: true, content: [{ type: "text", text: invalid }] };
     }
     let loaded;
@@ -138,8 +139,10 @@ function buildServer(env, audience, src) {
       searchMs: Date.now() - searchStarted,
       durationMs: Date.now() - started,
     });
-    if (!outcome.ok)
+    if (!outcome.ok) {
+      callerErrors?.add(outcome.message);
       return { isError: true, content: [{ type: "text", text: outcome.message }] };
+    }
     return { content: [{ type: "text", text: JSON.stringify(outcome.result) }] };
   });
 
@@ -173,16 +176,27 @@ function analyticsFor(options) {
 // events carry no identity and PostHog makes no person for them. A fresh Server answers each request, so
 // `resolveOriginalTool` tells the SDK each tool's real schema and it strips the arguments it injected before the call
 // reaches `validateCall`, which refuses unknown ones. Returns the handle whose `flush()` sends what was captured.
-function instrumentServer(server, posthog, audience, src) {
+// A call that failed because of what the caller sent (bad arguments, an unknown slug) is the tool answering, not a
+// fault: its `$mcp_tool_call` still records the error, but its `$exception` sibling is dropped so directory health
+// checks probing `get_story` with "test" or "github" do not fill error tracking. A feed that cannot be read still
+// raises one. `callerErrors` holds this request's caller-error messages, which the SDK copies into the exception.
+function instrumentServer(server, posthog, audience, src, callerErrors) {
   try {
     return instrument(server, posthog, {
       eventProperties: () => ({ storra_audience: audience, storra_src: src || null }),
+      beforeSend: (event) => (isCallerErrorException(event, callerErrors) ? null : event),
       resolveOriginalTool: (name) => toolDefinitions(audience).find((t) => t.name === name),
     });
   } catch (e) {
     console.error("[mcp-analytics] instrument failed", e);
     return null;
   }
+}
+
+export function isCallerErrorException(event, callerErrors) {
+  if (event?.event !== "$exception" || !callerErrors?.size) return false;
+  const list = event.properties?.$exception_list;
+  return Array.isArray(list) && list.length > 0 && list.every((x) => callerErrors.has(x?.value));
 }
 
 // Runs `onClosed`, then flushes, once the response body has been sent (the SDK records a call when its result is
@@ -250,9 +264,10 @@ export async function handleAnonymousMcp(request, env, audience, cors, options =
   const src = srcTag(request.url);
   const posthog = analyticsFor(options);
   let analytics = null;
+  const callerErrors = posthog ? new Set() : undefined;
   const factory = () => {
-    const server = buildServer(env, audience, src);
-    if (posthog) analytics = instrumentServer(server, posthog, audience, src) ?? analytics;
+    const server = buildServer(env, audience, src, callerErrors);
+    if (posthog) analytics = instrumentServer(server, posthog, audience, src, callerErrors) ?? analytics;
     return server;
   };
 
