@@ -57,6 +57,8 @@ The hosted servers are deployed from Storra's private repo, which vendors `src/`
 lands here, in `storra`: `node scripts/storra-mcp-vendor.mjs sync <commit>`, commit, land, then deploy
 `cloudflare/mcp-proxy` (its README).
 
+A change to `src/publicFields.ts` must match `storra`'s export allowlist, or the tests there fail at the vendor sync.
+
 ## Directory listings
 
 | Directory | How |
