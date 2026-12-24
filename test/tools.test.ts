@@ -225,6 +225,15 @@ describe("runTool", () => {
     expect(r).not.toHaveProperty("id");
   });
 
+  it("leaves empty fields out of a story", () => {
+    const feed = feedFor("creators");
+    Object.assign(feed.stories[0], { hook: "", card_headline: null });
+    const out = runTool("creators", "get_story", { slug: "food-bank" }, feed);
+    if (!out.ok) throw new Error(out.message);
+    for (const field of ["hook", "card_headline", "charity_website"])
+      expect(out.result).not.toHaveProperty(field);
+  });
+
   it("says so when a story is gone", () => {
     const out = runTool(
       "brands",

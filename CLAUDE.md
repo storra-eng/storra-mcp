@@ -7,8 +7,8 @@ served at `mcp.getstorra.com/creators` and `/brands`. They answer from the publi
   `cloudflare/mcp-proxy/vendor/storra-mcp/` at a pinned commit, with a drift check, and deploys it from there. Change
   the code here, land it, then sync and deploy from `storra` (see CONTRIBUTING.md).
 - **Everything here is public.** Never commit internal hostnames, project refs, issue keys, admin-only fields,
-  secrets, or where a story was sourced from. The export's field allowlist (in `storra`) decides what a story carries;
-  `detail()` in `src/tools.ts` passes through every field except a short denylist, so it is not the control.
+  secrets, or where a story was sourced from. The export's field allowlist (in `storra`) and `src/publicFields.ts` here
+  must agree: a get tool returns only the fields named there, and `storra`'s tests enforce the match.
 - Layout: `src/` the servers (vendored by `storra`), `test/` their tests, `plugin/` the Claude Code plugin (marketplace
   at `.claude-plugin/marketplace.json`, source `./plugin`), `examples/agent/` an example agent using the MCP SDK.
 - Each surface tags its own `?src=` slug on the server URL (`plugin`, `agent`, `github` in README links, `repo` in the

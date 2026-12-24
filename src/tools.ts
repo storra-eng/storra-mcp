@@ -1,4 +1,5 @@
 import { MCP_AUDIENCE_CONFIG, storyUrl, type McpAudience } from "./audiences";
+import { MCP_STORY_FIELDS } from "./publicFields";
 
 /** One story as the export carries it: only the columns the audience's allowlist permits. */
 export type FeedStory = Record<string, unknown> & { slug: string };
@@ -242,7 +243,6 @@ function score(story: FeedStory, words: string[]): number {
     [str(story.card_headline), 3],
     [str(story.one_liner), 3],
     [str(story.charity_name), 3],
-    [str(story.person_name), 3],
     [str(story.cause), 3],
     [str(story.category), 2],
     [strList(story.secondary_categories).join(" "), 2],
@@ -306,27 +306,14 @@ export function summarise(audience: McpAudience, story: FeedStory) {
   };
 }
 
-// Presentation columns that tell an assistant nothing.
-const NOISE = new Set([
-  "id",
-  "rank",
-  "lat",
-  "lng",
-  "hero_variants",
-  "hero_image_position",
-  "image_source",
-  "has_hero_image",
-  "lister_logo_url",
-  "charity_logo_url",
-]);
-
 function detail(audience: McpAudience, story: FeedStory) {
   const out: Record<string, unknown> = {
     url: storyUrl(audience, story.slug),
     title: storyTitle(story),
   };
-  for (const [key, value] of Object.entries(story)) {
-    if (NOISE.has(key) || value === null || value === "") continue;
+  for (const key of MCP_STORY_FIELDS[audience]) {
+    const value = story[key];
+    if (value === undefined || value === null || value === "") continue;
     out[key] = value;
   }
   out.country = storyCountry(story);
