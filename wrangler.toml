@@ -4,3 +4,11 @@ main = "src/worker.js"
 compatibility_date = "2026-08-13"
 # The MCP SDK imports a few Node built-ins even on its web-standard path.
 compatibility_flags = ["nodejs_compat"]
+
+# The servers answer 503 without a limiter, so local runs need one too.
+[[ratelimits]]
+name = "MCP_LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 60
+  period = 60

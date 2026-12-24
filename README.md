@@ -112,7 +112,8 @@ Try asking:
 
 | | |
 |---|---|
-| Rate limit | 60 requests a minute per IP address, with a much higher limit for Claude's connectors, whose users all share a few addresses. Over it, the server answers HTTP 429 with `Retry-After: 60`. |
+| Rate limit | 60 requests a minute per IP address (per /64 for IPv6), with a much higher limit for Claude's connectors, whose users all share a few addresses. Each message of a JSON-RPC batch counts, and a batch holds at most 10. Over the limit, the server answers HTTP 429 with `Retry-After: 60`; a batch that does not fit what is left of the minute is refused whole and still uses it up. HTTP 503 means the limiter is unavailable, or not configured on a copy you host. |
+| Request size | At most 256 KiB. A larger body gets HTTP 413. |
 | Data | Storra's public story export on `cdn.getstorra.com`. A change to it reaches tool answers within about 90 seconds. |
 | Privacy | No account, no cookies. Each tool call (its arguments, the stated reason for the call, and the result) is recorded anonymously in our product analytics to improve the servers. See [getstorra.com/privacy](https://getstorra.com/privacy). |
 

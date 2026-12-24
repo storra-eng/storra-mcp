@@ -15,7 +15,6 @@
 
 import {
   createMcpHandler,
-  DEFAULT_MAX_REQUEST_BODY_SIZE,
   isLegacyRequest,
   readRequestBody,
   Server,
@@ -34,6 +33,13 @@ import {
 import { runTool, toolDefinitions, validateCall } from "./tools.ts";
 import { srcTag } from "./srcTag.ts";
 import { isAnthropicEgress } from "./sharedEgress.ts";
+import { limiterKey } from "./limiterKey.ts";
+
+/** The most messages one JSON-RPC batch may hold. */
+export const MAX_BATCH_MESSAGES = 10;
+
+/** The largest request body read. A real call is a few KB. */
+export const MAX_BODY_BYTES = 256 * 1024;
 
 // Per-isolate parsed copies (see FeedDeps.memo).
 const memo = new Map();
@@ -240,7 +246,8 @@ function modernHandler(audience) {
 }
 
 /**
- * Answers one MCP request for `audience`. `request` is already past routing and rate limiting.
+ * Answers one MCP request for `audience`. `request` is already past routing, and counted once by the rate limiter;
+ * `options.charge(n)` counts a batch's other messages and returns the refusal, if any.
  */
 export async function handleAnonymousMcp(request, env, audience, cors, options = {}) {
   if (request.method !== "POST") {
@@ -251,8 +258,10 @@ export async function handleAnonymousMcp(request, env, audience, cors, options =
     });
   }
 
-  const read = await readRequestBody(request.clone(), DEFAULT_MAX_REQUEST_BODY_SIZE);
+  const src = srcTag(request.url);
+  const read = await readRequestBody(request.clone(), MAX_BODY_BYTES);
   if (read.tooLarge) {
+    record(env, audience, { kind: "body_too_large", outcome: "body_too_large", src });
     return jsonRpcError(413, -32600, "Request body too large.", cors);
   }
   let parsedBody;
@@ -261,8 +270,15 @@ export async function handleAnonymousMcp(request, env, audience, cors, options =
   } catch {
     parsedBody = undefined;
   }
+  if (Array.isArray(parsedBody) && parsedBody.length > 1) {
+    if (parsedBody.length > MAX_BATCH_MESSAGES) {
+      record(env, audience, { kind: "batch_too_large", outcome: "batch_too_large", src });
+      return jsonRpcError(400, -32600, `Invalid Request: a batch may hold at most ${MAX_BATCH_MESSAGES} messages.`, cors);
+    }
+    const refused = await options.charge?.(parsedBody.length - 1);
+    if (refused) return refused;
+  }
 
-  const src = srcTag(request.url);
   const posthog = analyticsFor(options);
   let analytics = null;
   const callerErrors = posthog ? new Set() : undefined;
@@ -311,31 +327,58 @@ export function corsHeaders() {
     "Access-Control-Allow-Headers":
       // `mcp-method` and `mcp-name` are sent on every 2026-07-28 request.
       "authorization, content-type, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name, accept, last-event-id",
-    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id, Mcp-Protocol-Version",
+    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id, Mcp-Protocol-Version, Retry-After",
     "Access-Control-Max-Age": "86400",
   };
 }
 
 /**
- * Rate limits by client IP, then answers. `env.MCP_LIMITER` is an optional Workers Rate Limiting binding
- * (60 requests a minute in production); without it, nothing is limited. An in-memory counter would be per isolate
- * and limit nothing. Claude's connectors, whose users all share a few addresses (see sharedEgress.ts), are counted
- * against `env.MCP_SHARED_LIMITER` instead: a much higher ceiling, so one user cannot use up everyone's budget but a
- * runaway client still stops. Without that binding they are not limited.
+ * Counts the request against a rate limiter, then answers it. `env.MCP_LIMITER` is a Workers Rate Limiting binding (60 a
+ * minute in production), keyed by `limiterKey`: an IPv4 address, or the /64 of an IPv6 one. Claude's connectors, whose
+ * users all share a few addresses (see sharedEgress.ts), count against `env.MCP_SHARED_LIMITER` when it is bound: a much
+ * higher ceiling, so one user cannot use up everyone's budget but a runaway client still stops. Without that binding
+ * they count against `MCP_LIMITER`.
+ *
+ * Every JSON-RPC message costs one: the first before the body is read, the rest of a batch once it is parsed. A batch
+ * may hold at most `MAX_BATCH_MESSAGES`. One that does not fit what is left of the minute is refused whole, and what it
+ * was counted for stays counted.
+ *
+ * With no limiter bound, or one that fails, the answer is 503. A local run or a test that wants none passes
+ * `{ allowUnlimited: true }`. (An in-memory counter would be per isolate and limit nothing.)
  */
 export async function serveAnonymous(request, env, audience, options = {}) {
-  const ip = request.headers.get("cf-connecting-ip");
-  const shared = isAnthropicEgress(ip);
-  const limiter = shared ? env.MCP_SHARED_LIMITER : env.MCP_LIMITER;
-  if (limiter) {
-    const { success } = await limiter.limit({ key: ip || "unknown" });
-    if (!success) {
-      record(env, audience, { kind: "rate_limited", outcome: "rate_limited", src: srcTag(request.url) });
-      return jsonRpcError(429, -32000, shared ? "Rate limit exceeded." : `Rate limit exceeded: ${RATE_LIMIT_PER_MINUTE} requests a minute.`, {
-        "Retry-After": "60",
-        ...corsHeaders(),
-      });
-    }
+  const key = limiterKey(request.headers.get("cf-connecting-ip"));
+  const shared = isAnthropicEgress(key);
+  const limiter = (shared && env.MCP_SHARED_LIMITER) || env.MCP_LIMITER;
+  const src = srcTag(request.url);
+  if (!limiter && options.allowUnlimited !== true) {
+    record(env, audience, { kind: "unconfigured", outcome: "unconfigured", src });
+    return jsonRpcError(503, -32000, "Rate limiting is not configured.", corsHeaders());
   }
-  return handleAnonymousMcp(request, env, audience, corsHeaders(), options);
+
+  // Counts `n` messages: null when the request may go on, the refusal when it may not.
+  const charge = async (n) => {
+    if (!limiter) return null;
+    try {
+      for (let i = 0; i < n; i++) {
+        const { success } = await limiter.limit({ key });
+        if (success) continue;
+        record(env, audience, { kind: "rate_limited", outcome: "rate_limited", src });
+        const perIp = limiter === env.MCP_LIMITER && !shared;
+        return jsonRpcError(429, -32000, perIp ? `Rate limit exceeded: ${RATE_LIMIT_PER_MINUTE} requests a minute.` : "Rate limit exceeded.", {
+          "Retry-After": "60",
+          ...corsHeaders(),
+        });
+      }
+      return null;
+    } catch (e) {
+      console.error("[rate-limit] limiter failed", e);
+      record(env, audience, { kind: "limiter_error", outcome: "limiter_error", src });
+      return jsonRpcError(503, -32000, "Rate limiting is unavailable.", corsHeaders());
+    }
+  };
+
+  const refused = await charge(1);
+  if (refused) return refused;
+  return handleAnonymousMcp(request, env, audience, corsHeaders(), { ...options, charge });
 }

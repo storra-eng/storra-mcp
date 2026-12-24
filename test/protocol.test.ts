@@ -4,6 +4,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { serveAnonymous } from "../src/server.js";
 
 const ORIGIN = "https://example.test";
+const ALLOW = { MCP_LIMITER: { limit: async () => ({ success: true }) } };
 
 // Routes the client's requests (and PostHog's, when asked) to the server under test, with no socket.
 function patchFetch(options: object, captured: { event: string; properties: Record<string, unknown> }[] = []) {
@@ -22,7 +23,7 @@ function patchFetch(options: object, captured: { event: string; properties: Reco
     }
     if (req.url.startsWith(ORIGIN)) {
       const audience = new URL(req.url).pathname.slice(1);
-      return serveAnonymous(req, {}, audience, options);
+      return serveAnonymous(req, ALLOW, audience, options);
     }
     return real(input as RequestInfo, init);
   }) as typeof fetch;
@@ -58,7 +59,7 @@ describe("request bodies", () => {
         headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
         body,
       }),
-      {},
+      ALLOW,
       "creators",
     );
 
@@ -69,8 +70,8 @@ describe("request bodies", () => {
     expect((await res.json()).error.code).toBe(-32700);
   });
 
-  it("refuses a body over 4 MiB before parsing it", async () => {
-    const res = await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { pad: "x".repeat(5 * 1024 * 1024) } }));
+  it("refuses a body over 256 KiB before parsing it", async () => {
+    const res = await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { pad: "x".repeat(300 * 1024) } }));
     expect(res.status).toBe(413);
   });
 });
