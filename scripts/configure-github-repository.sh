@@ -18,7 +18,6 @@ if [[ ! "$repository" =~ ^storra-eng/[A-Za-z0-9._-]+$ ]]; then
 fi
 
 gh api --method PATCH "repos/$repository" \
-  -F private=true \
   -F allow_squash_merge=true \
   -F allow_merge_commit=false \
   -F allow_rebase_merge=false \
