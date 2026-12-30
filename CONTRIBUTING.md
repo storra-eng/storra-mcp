@@ -16,6 +16,7 @@ Developer docs for this repository. The README covers what it is and how to use 
 |---|---|
 | Full test suite | `npm test` (Vitest) |
 | Types | `npm run check` |
+| Unused files and exports, import cycles | `npx --yes knip@6.58.0 --include files,exports,cycles` (runs on push) |
 | Example agent types | `cd examples/agent && npm ci && npm run check` |
 | Example agent, live | `cd examples/agent && npm start -- creators children --limit 3` |
 | Validate the plugin | `claude plugin validate .` |
@@ -32,9 +33,10 @@ runs the tests on every PR and daily.
 | Hook | Blocks |
 |---|---|
 | file-size | a new file, or a change that grows one, past 5,000 tokens |
+| agent-disclosure (commit-msg) | a commit from a Claude Code, Codex or OpenCode session without an `Assisted-by:` trailer |
 | gitleaks | a secret in the staged diff (false positive: add its fingerprint to `.gitleaksignore`) |
 | actionlint | an invalid workflow under `.github/workflows/` (unknown runner labels go in `.github/actionlint.yaml`) |
-| tests (pre-push) | a push while `npm run check` or `npm test` fails (`scripts/pre-push.sh`) |
+| tests (pre-push) | a push while `npm run check` or `npm test` fails, or with an unused file, unused export or import cycle (`scripts/pre-push.sh`) |
 
 The file-size limit counts bytes / 4, so files stay readable by an agent in one pass; the error explains how to split
 the file. Lockfiles, generated output and data are exempt; add repo-specific exemptions, with a reason, to

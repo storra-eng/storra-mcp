@@ -7,4 +7,6 @@ unset $(git rev-parse --local-env-vars)
 cd "$(dirname "$0")/.."
 [ -d node_modules ] || { echo "node_modules is missing: run npm ci, then push again." >&2; exit 1; }
 npm run check
+# Unused files, unused exports and import cycles (knip.json).
+npx --yes knip@6.58.0 --include files,exports,cycles
 npm test

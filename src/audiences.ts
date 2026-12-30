@@ -11,7 +11,6 @@ export type McpAudience = "creators" | "brands";
 export const MCP_AUDIENCES: readonly McpAudience[] = ["creators", "brands"];
 
 export const SITE_ORIGIN = "https://getstorra.com";
-export const MCP_ORIGIN = "https://mcp.getstorra.com";
 export const FEED_CDN_ORIGIN = "https://cdn.getstorra.com";
 export const MCP_SERVER_VERSION = "1.0.1";
 
@@ -62,10 +61,6 @@ export const MCP_AUDIENCE_CONFIG: Record<McpAudience, McpAudienceConfig> = {
     noun: "campaign story",
   },
 };
-
-export function isMcpAudience(value: string): value is McpAudience {
-  return (MCP_AUDIENCES as readonly string[]).includes(value);
-}
 
 export function feedUrl(
   audience: McpAudience,

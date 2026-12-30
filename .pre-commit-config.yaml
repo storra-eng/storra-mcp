@@ -1,7 +1,7 @@
-# Install once per clone (worktrees share it): `pre-commit install` (installs both hook types below).
+# Install once per clone (worktrees share it): `pre-commit install` (installs every hook type below).
 # Stdlib-only hooks live in scripts/; add language-specific hooks below as the repo grows.
 # gitleaks and actionlint are built by pre-commit itself (language: golang), so neither needs installing first.
-default_install_hook_types: [pre-commit, pre-push]
+default_install_hook_types: [pre-commit, pre-push, commit-msg]
 default_stages: [pre-commit]
 repos:
   # The only gate before a direct push to main: types and the test suite.
@@ -16,9 +16,11 @@ repos:
         pass_filenames: false
   # Blocks new or growing files over 5,000 tokens. Shared hook (STO-1145); exemptions go in .token-budget-exempt.
   - repo: https://github.com/storra-eng/pre-commit-hooks
-    rev: v1.1.0
+    rev: v1.2.0
     hooks:
       - id: file-token-budget
+      # An agent session's commit needs an Assisted-by trailer (commit-msg).
+      - id: agent-disclosure
   # Blocks a commit whose staged diff contains a secret. False positive: add its fingerprint to .gitleaksignore.
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
